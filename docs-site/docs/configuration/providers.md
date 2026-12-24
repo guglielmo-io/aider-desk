@@ -84,7 +84,7 @@ AIGROW provides Claude, GPT, Gemini, Grok, Qwen and Kimi models through one Open
 - **API Key**: Your AIGROW API key for authentication
   - Environment variable: `AIGROW_API_KEY`
   - Get your API key from [AIGROW](https://aigrow.gg/dashboard/api)
-- **Models**: Loaded from `https://aigrow.gg/v1/models`, with context length and per-token prices
+- **Models**: Loaded from `https://aigrow.gg/v1/models`, with context length, output limit, input and output types and per-token prices
 
 ### Setup
 
@@ -95,7 +95,7 @@ AIGROW provides Claude, GPT, Gemini, Grok, Qwen and Kimi models through one Open
 ### Important Notes
 
 - **Model IDs**: Bare ids such as `claude-haiku-5.5`, `claude-sonnet-5.5` or `gpt-6.2-sol`
-- **Aider Prefix**: Uses `openai/` prefix for Aider mode
+- **Aider Prefix**: Uses `litellm_proxy/` prefix for Aider mode, so an `OPENAI_API_KEY` in your environment or project `.env` is never sent to AIGROW
 
 ---
 

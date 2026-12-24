@@ -1,4 +1,4 @@
-import { Model, ProviderProfile, SettingsData } from '@common/types';
+import { Model, ModelModality, ProviderProfile, SettingsData } from '@common/types';
 import { isAigrowProvider, AigrowProvider } from '@common/agent';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
@@ -12,16 +12,22 @@ import logger from '@/logger';
 import { getEffectiveEnvironmentVariable } from '@/utils';
 
 const AIGROW_BASE_URL = 'https://aigrow.gg/v1';
+// LiteLLM falls back to OPENAI_API_KEY when the proxy key is empty, so Aider always needs a non-empty one
+const AIGROW_AIDER_MISSING_KEY = 'AIGROW_API_KEY-is-not-set';
 
 interface AigrowPricing {
   prompt?: string;
   completion?: string;
+  input_cache_read?: string;
+  input_cache_write?: string;
 }
 
 interface AigrowModel {
   id: string;
   context_length?: number;
   context_window?: number;
+  top_provider?: { max_completion_tokens?: number };
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
   pricing?: AigrowPricing;
 }
 
@@ -38,14 +44,32 @@ const parsePrice = (price: string | undefined): number | undefined => {
   return Number.isFinite(value) && value > 0 ? value : undefined;
 };
 
-const toModel = (model: AigrowModel, profileId: string): Model =>
-  ({
+// AIGROW calls documents "file"
+const MODALITY_MAP: Record<string, ModelModality> = {
+  text: ModelModality.Text,
+  image: ModelModality.Image,
+  file: ModelModality.Pdf,
+};
+
+const parseModalities = (values: string[] | undefined): ModelModality[] =>
+  (values ?? []).map((value) => MODALITY_MAP[value]).filter((value): value is ModelModality => value !== undefined);
+
+const toModel = (model: AigrowModel, profileId: string): Model => {
+  const input = parseModalities(model.architecture?.input_modalities);
+  const output = parseModalities(model.architecture?.output_modalities);
+
+  return {
     id: model.id,
     providerId: profileId,
     maxInputTokens: model.context_length ?? model.context_window,
+    maxOutputTokensLimit: model.top_provider?.max_completion_tokens,
     inputCostPerToken: parsePrice(model.pricing?.prompt),
     outputCostPerToken: parsePrice(model.pricing?.completion),
-  }) satisfies Model;
+    cacheWriteInputTokenCost: parsePrice(model.pricing?.input_cache_write),
+    cacheReadInputTokenCost: parsePrice(model.pricing?.input_cache_read),
+    modalities: input.length > 0 || output.length > 0 ? { input, output } : undefined,
+  } satisfies Model;
+};
 
 const loadAigrowModels = async (profile: ProviderProfile, settings: SettingsData): Promise<LoadModelsResponse> => {
   if (!isAigrowProvider(profile.provider)) {
@@ -91,22 +115,16 @@ const hasAigrowEnvVars = (settings: SettingsData): boolean => {
 
 const getAigrowAiderMapping = (provider: ProviderProfile, modelId: string, settings: SettingsData, projectDir: string): AiderModelMapping => {
   const aigrowProvider = provider.provider as AigrowProvider;
-  const envVars: Record<string, string> = {};
+  const apiKey = aigrowProvider.apiKey || getEffectiveEnvironmentVariable('AIGROW_API_KEY', settings, projectDir)?.value;
 
-  if (aigrowProvider.apiKey) {
-    envVars.OPENAI_API_KEY = aigrowProvider.apiKey;
-  } else {
-    const effectiveVar = getEffectiveEnvironmentVariable('AIGROW_API_KEY', settings, projectDir);
-    if (effectiveVar) {
-      envVars.OPENAI_API_KEY = effectiveVar.value;
-    }
-  }
-
-  envVars.OPENAI_API_BASE = AIGROW_BASE_URL;
-
+  // Aider loads the project's .env over the environment it is started with. With the openai/ prefix, an OPENAI_API_KEY
+  // found there would be sent to AIGROW. The litellm_proxy/ prefix reads its own two variables instead.
   return {
-    modelName: `openai/${modelId}`,
-    environmentVariables: envVars,
+    modelName: `litellm_proxy/${modelId}`,
+    environmentVariables: {
+      LITELLM_PROXY_API_BASE: AIGROW_BASE_URL,
+      LITELLM_PROXY_API_KEY: apiKey || AIGROW_AIDER_MISSING_KEY,
+    },
   };
 };
 
